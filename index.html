@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مركز مراقبة الأمراض والوقاية منها - دائرة الترصد المتكامل - قسم البحوث والمسوحات الوبائية</title>
+
+    <!-- Google Fonts: Tajawal & Cairo -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Tajawal', 'Cairo', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- SheetJS (xlsx) for Excel/CSV Parsing -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <!-- Chart.js for Analytics -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+    <style>
+        body {
+            font-family: 'Tajawal', sans-serif;
+            background-color: #f1f5f9;
+        }
+        #map {
+            height: 550px;
+            width: 100%;
+            z-index: 1;
+            border-radius: 0.75rem;
+        }
+        /* Fixed-anchor pin + label marker that stays locked on zoom */
+        .trap-pin-wrapper {
+            position: relative;
+            width: 0;
+            height: 0;
+            pointer-events: auto;
+        }
+        .trap-pin-dot {
+            position: absolute;
+            left: 0;
+            top: 0;
+            transform: translate(-50%, -50%);
+            border-radius: 9999px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.38);
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+        .trap-pin-dot:hover {
+            transform: translate(-50%, -50%) scale(1.25);
+        }
+        .trap-pin-label-wrap {
+            position: absolute;
+            left: 0;
+            top: -10px;
+            transform: translate(-50%, -100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .trap-pin-label {
+            font-family: 'Cairo', 'Tajawal', sans-serif;
+            font-size: 11px;
+            font-weight: 800;
+            padding: 1.5px 6px;
+            border-radius: 5px;
+            white-space: nowrap;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            line-height: 1.25;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            direction: ltr;
+        }
+        .trap-id-text {
+            color: #0f172a;
+        }
+        .trap-density-pill {
+            background: #dc2626;
+            color: #ffffff;
+            padding: 0 4px;
+            border-radius: 3px;
+            font-size: 10px;
+            font-weight: 800;
+        }
+        .trap-pin-arrow {
+            width: 0;
+            height: 0;
+            border-left: 4.5px solid transparent;
+            border-right: 4.5px solid transparent;
+            border-top: 5.5px solid #dc2626;
+        }
+        .trap-pin-arrow.active { border-top-color: #dc2626; }
+        .trap-pin-arrow.inactive { border-top-color: #16a34a; }
+        .trap-pin-arrow.unvisited { border-top-color: #d97706; }
+
+        .trap-label-active {
+            border: 1.5px solid #dc2626;
+            background: #ffffff;
+        }
+        .trap-label-inactive {
+            border: 1.5px solid #16a34a;
+            background: #f0fdf4;
+        }
+        .trap-label-unvisited {
+            border: 1.5px dashed #d97706;
+            background: #fffbeb;
+        }
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem;
+            font-family: 'Tajawal', sans-serif;
+            direction: rtl;
+            text-align: right;
+        }
+        .leaflet-popup-content {
+            margin: 12px 14px;
+        }
+        .custom-scroll::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-5 left-5 z-[9999] hidden transform transition-all duration-300 translate-y-2 opacity-0">
+        <div class="bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm font-medium border border-slate-700">
+            <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
+            <span id="toastText"></span>
+        </div>
+    </div>
+
+    <!-- Top Header -->
+    <header class="bg-gradient-to-l from-slate-900 via-teal-950 to-slate-900 text-white shadow-lg sticky top-0 z-50">
+        <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-3.5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+            <div class="flex items-center gap-3.5">
+                <!-- Biogents BG-GAT Mosquito Trap SVG matching user's photo -->
+                <div class="w-14 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center shadow-md shrink-0 p-1" title="مصيدة Biogents (BG-GAT) اللاصقة لبعوض الحبلى">
+                    <svg class="w-full h-full" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <linearGradient id="bgBaseGrad" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#0f172a"/>
+                                <stop offset="35%" stop-color="#334155"/>
+                                <stop offset="70%" stop-color="#1e293b"/>
+                                <stop offset="100%" stop-color="#020617"/>
+                            </linearGradient>
+                            <linearGradient id="bgClearGrad" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.88"/>
+                                <stop offset="45%" stop-color="#94a3b8" stop-opacity="0.58"/>
+                                <stop offset="85%" stop-color="#64748b" stop-opacity="0.72"/>
+                                <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.85"/>
+                            </linearGradient>
+                        </defs>
+                        <!-- Lower cylindrical black base -->
+                        <path d="M18 52 L21 70 C21.6 73.2 29.8 75 40 75 C50.2 75 58.4 73.2 59 70 L62 52 Z" fill="url(#bgBaseGrad)" stroke="#0f172a" stroke-width="0.8"/>
+                        <!-- Bottom vertical rib notch -->
+                        <path d="M35 72 L36 75.5 L40 75.5 L41 72" fill="#020617"/>
+                        <!-- Flared black upper bucket -->
+                        <path d="M9 36 L17.5 53.5 C18.5 56 28 58 40 58 C52 58 61.5 56 62.5 53.5 L71 36 Z" fill="url(#bgBaseGrad)" stroke="#0f172a" stroke-width="0.8"/>
+                        <!-- Inside rim darkness of bucket -->
+                        <ellipse cx="40" cy="36" rx="31" ry="8.5" fill="#020617"/>
+                        <!-- Translucent middle chamber (Biogents) -->
+                        <path d="M16 25 V44 C16 49.5 26.8 53.5 40 53.5 C53.2 53.5 64 49.5 64 44 V25 Z" fill="url(#bgClearGrad)" stroke="#cbd5e1" stroke-width="0.9"/>
+                        <!-- Top surface of translucent chamber -->
+                        <ellipse cx="40" cy="25" rx="24" ry="7" fill="#f1f5f9" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="0.8"/>
+                        <!-- Inner shadow hint of funnel inside chamber -->
+                        <path d="M30 27 L32 39 C32.5 40.8 35.8 41.8 40 41.8 C44.2 41.8 47.5 40.8 48 39 L50 27 Z" fill="#475569" fill-opacity="0.28"/>
+                        <!-- Subtle Biogents text hint -->
+                        <text x="40" y="31.5" text-anchor="middle" font-size="4.2" font-family="Arial, sans-serif" font-weight="bold" fill="#e2e8f0" opacity="0.85">Biogents</text>
+                        <!-- Top black funnel -->
+                        <path d="M23 11 L26.5 24.8 C27 27 32.8 28.5 40 28.5 C47.2 28.5 53 27 53.5 24.8 L57 11 Z" fill="url(#bgBaseGrad)" stroke="#0f172a" stroke-width="0.7"/>
+                        <!-- Open top ellipse of funnel -->
+                        <ellipse cx="40" cy="11" rx="17" ry="4.8" fill="#020617" stroke="#475569" stroke-width="0.9"/>
+                    </svg>
+                </div>
+                <div>
+                    <p class="text-[11px] sm:text-xs text-teal-300 font-bold tracking-wide">مركز مراقبة الأمراض والوقاية منها • دائرة الترصد المتكامل • قسم البحوث والمسوحات الوبائية</p>
+                    <h1 class="text-lg sm:text-xl font-extrabold tracking-tight leading-snug">لوحة معلومات ترصد مصايد نواقل الأمراض</h1>
+                    <p class="text-xs text-amber-300 font-bold mt-0.5 flex items-center gap-1.5">
+                        <i class="fa-solid fa-user-pen text-[11px]"></i>
+                        <span>تم إعداد هذا الداشبورد بواسطة محمد الغداني</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- Upload Excel Button & Status -->
+            <div class="flex flex-wrap items-center gap-3 w-full md:w-auto justify-between md:justify-end">
+                <div id="dataStatus" class="text-xs bg-white/10 border border-white/15 px-3 py-2 rounded-lg flex items-center gap-2 text-slate-200">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400" id="statusDot"></span>
+                    <span id="statusText">بيانات صلالة / ظفار المدمجة</span>
+                </div>
+
+                <label for="excelUpload" class="cursor-pointer bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-md flex items-center gap-2 border border-emerald-400/40">
+                    <i class="fa-solid fa-file-excel text-base"></i>
+                    <span>تحديث البيانات (رفع ملف Excel / CSV)</span>
+                </label>
+                <input type="file" id="excelUpload" accept=".xlsx,.xls,.csv" class="hidden">
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Content -->
+    <main class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+        <!-- KPI Summary Cards -->
+        <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+            <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-bold text-slate-500">إجمالي المصايد</p>
+                    <h2 id="kpiTotalTraps" class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1" dir="ltr">0</h2>
+                </div>
+                <div class="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-location-dot"></i>
+                </div>
+            </div>
+
+            <div onclick="quickFilterStatus('active')" class="cursor-pointer bg-white rounded-2xl p-4 shadow-sm border border-red-200 bg-gradient-to-l from-red-50/60 to-white hover:shadow-md transition flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-bold text-red-700">المصايد النشطة (أحمر)</p>
+                    <h2 id="kpiActiveTraps" class="text-2xl sm:text-3xl font-extrabold text-red-600 mt-1" dir="ltr">0</h2>
+                </div>
+                <div class="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+            </div>
+
+            <div onclick="quickFilterStatus('inactive')" class="cursor-pointer bg-white rounded-2xl p-4 shadow-sm border border-emerald-200 bg-gradient-to-l from-emerald-50/60 to-white hover:shadow-md transition flex items-center justify-between">
+                <div>
+                    <p class="text-xs font-bold text-emerald-700">غير النشطة (أخضر)</p>
+                    <h2 id="kpiInactiveTraps" class="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1" dir="ltr">0</h2>
+                </div>
+                <div class="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-shield-check"></i>
+                </div>
+            </div>
+
+            <div onclick="quickFilterStatus('unvisited')" class="cursor-pointer bg-white rounded-2xl p-4 shadow-sm border border-amber-300 bg-gradient-to-l from-amber-50/80 to-white hover:shadow-md transition flex items-center justify-between" title="انقر لعرض المصايد المهملة فقط">
+                <div>
+                    <p class="text-xs font-bold text-amber-800">المصايد المهملة</p>
+                    <div class="flex items-baseline gap-1.5 mt-1" dir="ltr">
+                        <h2 id="kpiUnvisitedTraps" class="text-2xl sm:text-3xl font-extrabold text-amber-600">0</h2>
+                        <span id="kpiUnvisitedPct" class="text-[11px] font-bold text-amber-700">(0%)</span>
+                    </div>
+                </div>
+                <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 shadow-sm border border-rose-200/80 flex items-center justify-between col-span-2 sm:col-span-1">
+                <div>
+                    <p class="text-xs font-bold text-rose-700">إجمالي / متوسط الكثافة</p>
+                    <div class="flex items-baseline gap-2 mt-1" dir="ltr">
+                        <h2 id="kpiTotalDensity" class="text-2xl sm:text-3xl font-extrabold text-rose-700">0</h2>
+                        <span id="kpiAvgDensity" class="text-xs font-bold text-slate-500">(avg 0)</span>
+                    </div>
+                </div>
+                <div class="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-chart-simple"></i>
+                </div>
+            </div>
+        </section>
+
+        <!-- Interactive Filters / Slicers Panel -->
+        <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-filter text-teal-600"></i>
+                    <h3 class="font-extrabold text-slate-800 text-sm sm:text-base">أدوات الفلترة والبحث (Slicers)</h3>
+                </div>
+                <button id="resetFiltersBtn" class="text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2 rounded-lg transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-rotate-left"></i>
+                    <span>إعادة ضبط الفلاتر</span>
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">المحافظة</label>
+                    <select id="filterGov" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                        <option value="">الكل</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">الولاية</label>
+                    <select id="filterWilayat" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                        <option value="">الكل</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">أنواع النواقل</label>
+                    <select id="filterSpecies" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                        <option value="">الكل</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">حالة المصيدة</label>
+                    <select id="filterStatus" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                        <option value="">الكل</option>
+                        <option value="active">نشطة (إيجابية - أحمر)</option>
+                        <option value="inactive">غير نشطة (سلبية - أخضر)</option>
+                        <option value="unvisited">المصايد المهملة (برتقالي)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">رقم المصيدة</label>
+                    <input type="text" id="filterTrapId" list="trapIdList" placeholder="مثال: 69D" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                    <datalist id="trapIdList"></datalist>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">رقم اللاصق</label>
+                    <input type="text" id="filterStickerId" placeholder="ابحث برقم اللاصق..." class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm focus:border-teal-500 focus:ring-1 focus:ring-teal-500 outline-none">
+                </div>
+
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">تاريخ الزيارة (من - إلى)</label>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <input type="date" id="filterVisitFrom" title="من تاريخ الزيارة" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-[11px] sm:text-xs outline-none">
+                        <input type="date" id="filterVisitTo" title="إلى تاريخ الزيارة" class="w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-2 text-[11px] sm:text-xs outline-none">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Interactive Map Section -->
+        <section class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 relative">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-map-location-dot text-teal-600 text-lg"></i>
+                    <h3 class="font-extrabold text-slate-800 text-sm sm:text-base">الخارطة التفاعلية لمواقع المصايد وكثافة النواقل</h3>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2.5 text-xs">
+                    <div class="flex items-center gap-2 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer font-bold text-rose-800 select-none">
+                            <input type="checkbox" id="toggleBuffer" checked class="accent-rose-600 w-3.5 h-3.5">
+                            <span>دائرة الكثافة</span>
+                        </label>
+                        <input type="range" id="bufferScaleSlider" min="0.2" max="3.0" step="0.1" value="0.6" class="w-20 sm:w-28 accent-rose-600 cursor-pointer" title="حجم دائرة الكثافة">
+                        <span id="bufferScaleLabel" class="font-extrabold text-rose-700 min-w-[34px] text-center" dir="ltr">0.6x</span>
+                    </div>
+
+                    <label class="inline-flex items-center gap-2 cursor-pointer bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg font-bold text-slate-700 select-none">
+                        <input type="checkbox" id="toggleLabels" checked class="accent-teal-600 w-3.5 h-3.5">
+                        <span>أرقام المصايد</span>
+                    </label>
+
+                    <button id="toggleLayerBtn" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-satellite"></i>
+                        <span id="layerBtnText">القمر الصناعي</span>
+                    </button>
+
+                    <button id="fitBoundsBtn" class="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-expand"></i>
+                        <span>توسيط</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="relative">
+                <div id="map" class="border border-slate-200"></div>
+
+                <!-- Floating Map Legend -->
+                <div class="absolute bottom-4 right-4 z-[400] bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl p-3 shadow-lg text-xs space-y-2 max-w-[260px]">
+                    <div class="font-extrabold text-slate-800 border-b border-slate-100 pb-1">دليل الخارطة</div>
+                    <div class="flex items-center gap-2">
+                        <span class="relative flex h-4 w-4 shrink-0 items-center justify-center">
+                            <span class="absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-50"></span>
+                            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600 border border-white"></span>
+                        </span>
+                        <span class="text-slate-700 font-bold">مصيدة نشطة (أحمر + دائرة كثافة)</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex rounded-full h-3 w-3 bg-emerald-600 border border-white shadow-sm shrink-0"></span>
+                        <span class="text-slate-700 font-bold">مصيدة غير نشطة (سلبية)</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex rounded-full h-3 w-3 bg-amber-500 border-2 border-dashed border-amber-900 shadow-sm shrink-0"></span>
+                        <span class="text-amber-900 font-bold">المصايد المهملة</span>
+                    </div>
+                    <div class="border-t border-slate-100 pt-1.5 flex items-center justify-between gap-2">
+                        <span class="inline-flex items-center gap-1 bg-white border border-red-600 rounded px-1.5 py-0.5 font-extrabold text-[10px]" dir="ltr">
+                            <span class="text-slate-900">69D</span>
+                            <span class="bg-red-600 text-white px-1 rounded">5</span>
+                        </span>
+                        <span class="text-[10.5px] text-slate-600 font-bold">أسود: رقم المصيدة • أحمر: الكثافة</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Charts Row -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-extrabold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                        <i class="fa-solid fa-chart-column text-red-600"></i>
+                        <span>توزيع المصايد حسب الولاية (نشطة / غير نشطة / المصايد المهملة)</span>
+                    </h3>
+                </div>
+                <div class="h-64 relative">
+                    <canvas id="wilayatChart"></canvas>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-extrabold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                        <i class="fa-solid fa-chart-pie text-teal-600"></i>
+                        <span>توزيع أنواع النواقل</span>
+                    </h3>
+                </div>
+                <div class="h-64 relative flex items-center justify-center">
+                    <canvas id="speciesChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Summary Data Table -->
+        <section class="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                    <h3 class="font-extrabold text-slate-800 text-sm sm:text-base flex items-center gap-2">
+                        <i class="fa-solid fa-table text-teal-600"></i>
+                        <span>جدول ملخص المصايد المفلترة</span>
+                    </h3>
+                    <p id="tableCountText" class="text-xs text-slate-500 mt-0.5">Showing 0 traps</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold">
+                        <button onclick="quickFilterStatus('')" id="tabAll" class="px-2.5 py-1 rounded-lg bg-white text-slate-800 shadow-sm transition">الكل</button>
+                        <button onclick="quickFilterStatus('active')" id="tabActive" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-red-700 transition">نشطة</button>
+                        <button onclick="quickFilterStatus('inactive')" id="tabInactive" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-emerald-700 transition">غير نشطة</button>
+                        <button onclick="quickFilterStatus('unvisited')" id="tabUnvisited" class="px-2.5 py-1 rounded-lg text-amber-800 hover:bg-amber-100 transition">المصايد المهملة</button>
+                    </div>
+                    <input type="text" id="tableSearch" placeholder="بحث سريع في الجدول..." class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs sm:text-sm outline-none focus:border-teal-500 w-full sm:w-56">
+                </div>
+            </div>
+
+            <div class="overflow-x-auto custom-scroll rounded-xl border border-slate-200">
+                <table class="w-full text-right text-xs sm:text-sm">
+                    <thead class="bg-slate-50 text-slate-700 font-extrabold border-b border-slate-200">
+                        <tr>
+                            <th class="px-3 py-3 whitespace-nowrap">رقم المصيدة</th>
+                            <th class="px-3 py-3 whitespace-nowrap">الحالة</th>
+                            <th class="px-3 py-3 whitespace-nowrap">المحافظة</th>
+                            <th class="px-3 py-3 whitespace-nowrap">الولاية</th>
+                            <th class="px-3 py-3 whitespace-nowrap">الكثافة</th>
+                            <th class="px-3 py-3 whitespace-nowrap">ذكور / إناث</th>
+                            <th class="px-3 py-3 whitespace-nowrap">أنواع النواقل</th>
+                            <th class="px-3 py-3 whitespace-nowrap">الزيارات</th>
+                            <th class="px-3 py-3 whitespace-nowrap">آخر زيارة</th>
+                            <th class="px-3 py-3 whitespace-nowrap">إجراء</th>
+                        </tr>
+                    </thead>
+                    <tbody id="trapsTableBody" class="divide-y divide-slate-100"></tbody>
+                </table>
+            </div>
+
+            <div class="flex items-center justify-between mt-3 text-xs text-slate-600">
+                <span id="pageInfo" dir="ltr">Page 1 of 1</span>
+                <div class="flex items-center gap-2">
+                    <button id="prevPageBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-bold">السابق</button>
+                    <button id="nextPageBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 font-bold">التالي</button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 text-center text-xs text-slate-500">
+        مركز مراقبة الأمراض والوقاية منها • دائرة الترصد المتكامل • قسم البحوث والمسوحات الوبائية — سلطنة عُمان
+        <div class="font-bold text-slate-600 mt-1">تم إعداد هذا الداشبورد بواسطة محمد الغداني</div>
+    </footer>
+
+    <script>
+        // Embedded Salalah / Dhofar trap data (representative of النتتائج.xlsx)
+        const sampleRawData = [
+            { "رقم الاصق ": "SL-101", "تاريح الزيارة": "2026-01-12", "رقم المصيدة": "1D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0185, "المواقع_long_8___": 54.0924, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 6, "Male": 2, "Female": 4 },
+            { "رقم الاصق ": "SL-102", "تاريح الزيارة": "2026-01-19", "رقم المصيدة": "1D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0185, "المواقع_long_8___": 54.0924, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 4, "Male": 1, "Female": 3 },
+            { "رقم الاصق ": "SL-103", "تاريح الزيارة": "2026-01-14", "رقم المصيدة": "2D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0052, "المواقع_long_8___": 54.1310, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes albopictus", "الكثافة": 5, "Male": 1, "Female": 4 },
+            { "رقم الاصق ": "SL-104", "تاريح الزيارة": "2026-01-15", "رقم المصيدة": "3D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0320, "المواقع_long_8___": 54.0600, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "5D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0410, "المواقع_long_8___": 54.1150, "الولاية": "Salalah", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "SL-106", "تاريح الزيارة": "2026-01-18", "رقم المصيدة": "10D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0112, "المواقع_long_8___": 54.0450, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 3, "Male": 1, "Female": 2 },
+            { "رقم الاصق ": "SL-107", "تاريح الزيارة": "2026-01-20", "رقم المصيدة": "15D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0265, "المواقع_long_8___": 54.1520, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 6, "Male": 2, "Female": 4 },
+            { "رقم الاصق ": "SL-108", "تاريح الزيارة": "2026-01-21", "رقم المصيدة": "18D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0490, "المواقع_long_8___": 54.0810, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "SL-109", "تاريح الزيارة": "2026-01-22", "رقم المصيدة": "22D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0010, "المواقع_long_8___": 54.1010, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes albopictus", "الكثافة": 2, "Male": 0, "Female": 2 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "27D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0375, "المواقع_long_8___": 54.1420, "الولاية": "Salalah", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "SL-110", "تاريح الزيارة": "2026-01-23", "رقم المصيدة": "34D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0155, "المواقع_long_8___": 54.0725, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 4, "Male": 1, "Female": 3 },
+            { "رقم الاصق ": "SL-111", "تاريح الزيارة": "2026-01-24", "رقم المصيدة": "41D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0580, "المواقع_long_8___": 54.1080, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "SL-112", "تاريح الزيارة": "2026-01-25", "رقم المصيدة": "66D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0220, "المواقع_long_8___": 54.1190, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 5, "Male": 2, "Female": 3 },
+            { "رقم الاصق ": "SL-113", "تاريح الزيارة": "2026-01-26", "رقم المصيدة": "69D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0140, "المواقع_long_8___": 54.1390, "الولاية": "Salalah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes vittaeus", "الكثافة": 3, "Male": 1, "Female": 2 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "75D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0430, "المواقع_long_8___": 54.0510, "الولاية": "Salalah", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "MR-201", "تاريح الزيارة": "2026-01-11", "رقم المصيدة": "6D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 16.9935, "المواقع_long_8___": 54.6912, "الولاية": "Mirbat", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 4, "Male": 1, "Female": 3 },
+            { "رقم الاصق ": "MR-202", "تاريح الزيارة": "2026-01-17", "رقم المصيدة": "12D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0012, "المواقع_long_8___": 54.7025, "الولاية": "Mirbat", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "19D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 16.9880, "المواقع_long_8___": 54.6820, "الولاية": "Mirbat", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "TQ-301", "تاريح الزيارة": "2026-01-18", "رقم المصيدة": "4D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0398, "المواقع_long_8___": 54.4055, "الولاية": "Taqah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes vittaeus", "الكثافة": 2, "Male": 1, "Female": 1 },
+            { "رقم الاصق ": "TQ-302", "تاريح الزيارة": "2026-01-21", "رقم المصيدة": "8D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0460, "المواقع_long_8___": 54.4190, "الولاية": "Taqah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "9D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0550, "المواقع_long_8___": 54.3750, "الولاية": "Taqah", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "SD-401", "تاريح الزيارة": "2026-01-16", "رقم المصيدة": "51D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0508, "المواقع_long_8___": 55.0702, "الولاية": "Sadah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 3, "Male": 1, "Female": 2 },
+            { "رقم الاصق ": "SD-402", "تاريح الزيارة": "2026-01-22", "رقم المصيدة": "52D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.0565, "المواقع_long_8___": 55.0785, "الولاية": "Sadah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "TH-501", "تاريح الزيارة": "2026-01-15", "رقم المصيدة": "80D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.6695, "المواقع_long_8___": 54.0285, "الولاية": "Thumrayt", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "81D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.6742, "المواقع_long_8___": 54.0340, "الولاية": "Thumrayt", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "RK-601", "تاريح الزيارة": "2026-01-14", "رقم المصيدة": "88D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 16.7568, "المواقع_long_8___": 53.4180, "الولاية": "Rakhyyut", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes albopictus", "الكثافة": 2, "Male": 0, "Female": 2 },
+            { "رقم الاصق ": "DK-701", "تاريح الزيارة": "2026-01-13", "رقم المصيدة": "92D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 16.7072, "المواقع_long_8___": 53.2495, "الولاية": "Dalkut", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "Aedes aegypti", "الكثافة": 1, "Male": 0, "Female": 1 },
+            { "رقم الاصق ": "MZ-801", "تاريح الزيارة": "2026-01-19", "رقم المصيدة": "97D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.8555, "المواقع_long_8___": 52.6680, "الولاية": "ALMazyunah", "هل تتم التتصنيف": "Yes", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 },
+            { "رقم الاصق ": "", "تاريح الزيارة": "", "رقم المصيدة": "101D", "المحافظة ": "ظفار", "نوع المصيدة ": "مصيدة لاصقة لبعوض الحبلى", "المواقع_lat_8___": 17.8610, "المواقع_long_8___": 52.6750, "الولاية": "ALMazyunah", "هل تتم التتصنيف": "No", "Aedes الأنواع ": "", "الكثافة": 0, "Male": 0, "Female": 0 }
+        ];
+
+        let allRecords = [];
+        let filteredRecords = [];
+        let aggregatedTraps = [];
+        let currentPage = 1;
+        const pageSize = 10;
+        let bufferScale = 0.6;
+
+        let map, osmLayer, satelliteLayer;
+        let isSatellite = false;
+        let markersLayerGroup;
+        let circlesLayerGroup;
+        let wilayatChart = null;
+        let speciesChart = null;
+        const trapMarkersById = {};
+
+        function toEnglishDigits(str) {
+            return String(str).replace(/[٠-٩]/g, d => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(d)]);
+        }
+
+        function excelDateToISO(val) {
+            if (val === null || val === undefined || val === '') return '';
+            if (val instanceof Date && !isNaN(val)) {
+                return val.toISOString().split('T')[0];
+            }
+            if (typeof val === 'number' && val > 20000 && val < 70000) {
+                const utcDays = Math.floor(val - 25569);
+                const dateInfo = new Date(utcDays * 86400 * 1000);
+                if (!isNaN(dateInfo)) return dateInfo.toISOString().split('T')[0];
+            }
+            const str = toEnglishDigits(String(val).trim());
+            if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+            const parts = str.split(/[\/\-]/);
+            if (parts.length === 3) {
+                if (parts[0].length === 4) {
+                    return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+                } else if (parts[2].length === 4) {
+                    return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                }
+            }
+            const parsed = new Date(str);
+            if (!isNaN(parsed)) return parsed.toISOString().split('T')[0];
+            return '';
+        }
+
+        function cleanRowKeys(row) {
+            const cleaned = {};
+            for (const key in row) {
+                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                    cleaned[key.trim().replace(/\s+/g, ' ')] = row[key];
+                }
+            }
+            return cleaned;
+        }
+
+        function getField(c, keys, fallback = '') {
+            for (const k of keys) {
+                const norm = k.trim().replace(/\s+/g, ' ');
+                if (c[norm] !== undefined && c[norm] !== null && c[norm] !== '') {
+                    return c[norm];
+                }
+            }
+            return fallback;
+        }
+
+        function normalizeRows(rawRows) {
+            return rawRows.map((row) => {
+                const c = cleanRowKeys(row);
+                const lat = parseFloat(toEnglishDigits(getField(c, ['المواقع_lat_8___', 'lat', 'latitude'], NaN)));
+                const lng = parseFloat(toEnglishDigits(getField(c, ['المواقع_long_8___', 'long', 'lng', 'longitude'], NaN)));
+                const density = parseFloat(toEnglishDigits(getField(c, ['الكثافة', 'density'], 0))) || 0;
+                const male = parseInt(toEnglishDigits(getField(c, ['Male', 'male', 'ذكور'], 0)), 10) || 0;
+                const female = parseInt(toEnglishDigits(getField(c, ['Female', 'female', 'إناث'], 0)), 10) || 0;
+
+                return {
+                    stickerId: toEnglishDigits(String(getField(c, ['رقم الاصق', 'رقم اللاصق'], '')).trim()),
+                    visitDate: excelDateToISO(getField(c, ['تاريح الزيارة', 'تاريخ الزيارة'], '')),
+                    trapId: toEnglishDigits(String(getField(c, ['رقم المصيدة'], '')).trim()),
+                    governorate: String(getField(c, ['المحافظة'], '')).trim() || 'غير محدد',
+                    trapType: String(getField(c, ['نوع المصيدة'], '')).trim(),
+                    lat: isNaN(lat) ? null : lat,
+                    lng: isNaN(lng) ? null : lng,
+                    wilayat: String(getField(c, ['الولاية'], '')).trim(),
+                    vector: String(getField(c, ['Aedes', 'نوع الناقل'], '')).trim(),
+                    species: String(getField(c, ['Aedes الأنواع', 'أنواع النواقل', 'أنواع الأيدز'], '')).trim(),
+                    density,
+                    male,
+                    female
+                };
+            }).filter(r => r.trapId || (r.lat !== null && r.lng !== null));
+        }
+
+        function showToast(msg, type = 'success') {
+            const toast = document.getElementById('toast');
+            const text = document.getElementById('toastText');
+            const icon = document.getElementById('toastIcon');
+            text.textContent = msg;
+            icon.className = type === 'error'
+                ? 'fa-solid fa-circle-xmark text-red-400 text-lg'
+                : 'fa-solid fa-circle-check text-emerald-400 text-lg';
+            toast.classList.remove('hidden', 'translate-y-2', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.classList.add('hidden'), 300);
+            }, 3500);
+        }
+
+        function initMap() {
+            map = L.map('map', {
+                center: [20.5, 55.8],
+                zoom: 6,
+                zoomControl: true
+            });
+
+            osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap'
+            }).addTo(map);
+
+            satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                attribution: '&copy; Esri World Imagery'
+            });
+
+            circlesLayerGroup = L.layerGroup().addTo(map);
+            markersLayerGroup = L.layerGroup().addTo(map);
+
+            document.getElementById('toggleLayerBtn').addEventListener('click', () => {
+                if (isSatellite) {
+                    map.removeLayer(satelliteLayer);
+                    map.addLayer(osmLayer);
+                    document.getElementById('layerBtnText').textContent = 'القمر الصناعي';
+                } else {
+                    map.removeLayer(osmLayer);
+                    map.addLayer(satelliteLayer);
+                    document.getElementById('layerBtnText').textContent = 'الخارطة العادية';
+                }
+                isSatellite = !isSatellite;
+            });
+
+            document.getElementById('fitBoundsBtn').addEventListener('click', fitMapToTraps);
+            document.getElementById('toggleLabels').addEventListener('change', () => renderMap(aggregatedTraps));
+            document.getElementById('toggleBuffer').addEventListener('change', () => renderMap(aggregatedTraps));
+            document.getElementById('bufferScaleSlider').addEventListener('input', (e) => {
+                bufferScale = parseFloat(e.target.value);
+                document.getElementById('bufferScaleLabel').textContent = `${bufferScale.toFixed(1)}x`;
+                renderMap(aggregatedTraps);
+            });
+        }
+
+        function fitMapToTraps() {
+            const validCoords = aggregatedTraps
+                .filter(t => t.lat !== null && t.lng !== null && !isNaN(t.lat) && !isNaN(t.lng))
+                .map(t => [t.lat, t.lng]);
+            if (validCoords.length > 0) {
+                map.fitBounds(validCoords, { padding: [45, 45], maxZoom: 13 });
+            } else {
+                map.setView([20.5, 55.8], 6);
+            }
+        }
+
+        function populateSelect(id, values) {
+            const sel = document.getElementById(id);
+            const current = sel.value;
+            sel.innerHTML = '<option value="">الكل</option>';
+            [...new Set(values.filter(Boolean))].sort().forEach(v => {
+                const opt = document.createElement('option');
+                opt.value = v;
+                opt.textContent = v;
+                sel.appendChild(opt);
+            });
+            if ([...sel.options].some(o => o.value === current)) {
+                sel.value = current;
+            }
+        }
+
+        function rebuildFilters() {
+            populateSelect('filterGov', allRecords.map(r => r.governorate));
+            updateWilayatOptions();
+            populateSelect('filterSpecies', allRecords.map(r => r.species));
+
+            const datalist = document.getElementById('trapIdList');
+            datalist.innerHTML = '';
+            [...new Set(allRecords.map(r => r.trapId).filter(Boolean))].sort().forEach(tid => {
+                const opt = document.createElement('option');
+                opt.value = tid;
+                datalist.appendChild(opt);
+            });
+        }
+
+        function updateWilayatOptions() {
+            const selectedGov = document.getElementById('filterGov').value;
+            const relevant = selectedGov
+                ? allRecords.filter(r => r.governorate === selectedGov)
+                : allRecords;
+            populateSelect('filterWilayat', relevant.map(r => r.wilayat));
+        }
+
+        function quickFilterStatus(status) {
+            document.getElementById('filterStatus').value = status;
+            applyFilters();
+        }
+
+        function syncTableTabs(status) {
+            const tabs = {
+                '': document.getElementById('tabAll'),
+                'active': document.getElementById('tabActive'),
+                'inactive': document.getElementById('tabInactive'),
+                'unvisited': document.getElementById('tabUnvisited')
+            };
+            Object.entries(tabs).forEach(([key, el]) => {
+                if (!el) return;
+                if (key === status) {
+                    el.className = 'px-2.5 py-1 rounded-lg bg-white text-slate-900 shadow-sm transition';
+                } else {
+                    el.className = key === 'unvisited'
+                        ? 'px-2.5 py-1 rounded-lg text-amber-800 hover:bg-amber-100 transition'
+                        : 'px-2.5 py-1 rounded-lg text-slate-600 hover:bg-slate-200/70 transition';
+                }
+            });
+        }
+
+        function aggregateTraps(records) {
+            const mapObj = new Map();
+            for (const r of records) {
+                const key = r.trapId || `${r.lat},${r.lng}`;
+                if (!mapObj.has(key)) {
+                    mapObj.set(key, {
+                        trapId: r.trapId || 'Unknown',
+                        governorate: r.governorate,
+                        wilayat: r.wilayat,
+                        trapType: r.trapType,
+                        lat: r.lat,
+                        lng: r.lng,
+                        visits: 0,
+                        totalDensity: 0,
+                        maxDensity: 0,
+                        male: 0,
+                        female: 0,
+                        species: new Set(),
+                        lastVisit: '',
+                        hasVisit: false,
+                        isActive: false,
+                        status: 'unvisited'
+                    });
+                }
+                const t = mapObj.get(key);
+                if (r.visitDate && r.visitDate.trim() !== '') {
+                    t.visits += 1;
+                    t.hasVisit = true;
+                    if (!t.lastVisit || r.visitDate > t.lastVisit) t.lastVisit = r.visitDate;
+                }
+                t.totalDensity += r.density;
+                if (r.density > t.maxDensity) t.maxDensity = r.density;
+                t.male += r.male;
+                t.female += r.female;
+                if (r.species) t.species.add(r.species);
+                if (r.lat !== null && t.lat === null) { t.lat = r.lat; t.lng = r.lng; }
+                if (r.density > 0 || (r.vector && r.vector.toLowerCase().includes('aedes')) || r.species) {
+                    t.isActive = true;
+                }
+            }
+
+            return Array.from(mapObj.values()).map(t => {
+                if (!t.hasVisit && t.totalDensity === 0 && t.species.size === 0) {
+                    t.status = 'unvisited';
+                } else if (t.isActive) {
+                    t.status = 'active';
+                } else {
+                    t.status = 'inactive';
+                }
+                return t;
+            }).sort((a, b) => {
+                const rank = { active: 0, unvisited: 1, inactive: 2 };
+                if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
+                return b.totalDensity - a.totalDensity;
+            });
+        }
+
+        function applyFilters() {
+            const gov = document.getElementById('filterGov').value;
+            const wilayat = document.getElementById('filterWilayat').value;
+            const species = document.getElementById('filterSpecies').value;
+            const status = document.getElementById('filterStatus').value;
+            const trapId = document.getElementById('filterTrapId').value.trim().toLowerCase();
+            const stickerId = document.getElementById('filterStickerId').value.trim().toLowerCase();
+            const visitFrom = document.getElementById('filterVisitFrom').value;
+            const visitTo = document.getElementById('filterVisitTo').value;
+
+            syncTableTabs(status);
+
+            filteredRecords = allRecords.filter(r => {
+                if (gov && r.governorate !== gov) return false;
+                if (wilayat && r.wilayat !== wilayat) return false;
+                if (species && r.species !== species) return false;
+                if (trapId && !r.trapId.toLowerCase().includes(trapId)) return false;
+                if (stickerId && !r.stickerId.toLowerCase().includes(stickerId)) return false;
+                if (visitFrom && (!r.visitDate || r.visitDate < visitFrom)) return false;
+                if (visitTo && (!r.visitDate || r.visitDate > visitTo)) return false;
+                return true;
+            });
+
+            aggregatedTraps = aggregateTraps(filteredRecords);
+
+            if (status === 'active') {
+                aggregatedTraps = aggregatedTraps.filter(t => t.status === 'active');
+            } else if (status === 'inactive') {
+                aggregatedTraps = aggregatedTraps.filter(t => t.status === 'inactive');
+            } else if (status === 'unvisited') {
+                aggregatedTraps = aggregatedTraps.filter(t => t.status === 'unvisited');
+            }
+
+            currentPage = 1;
+            updateKPIs();
+            renderMap(aggregatedTraps);
+            renderCharts();
+            renderTable();
+        }
+
+        function updateKPIs() {
+            const totalTraps = aggregatedTraps.length;
+            const activeTraps = aggregatedTraps.filter(t => t.status === 'active').length;
+            const inactiveTraps = aggregatedTraps.filter(t => t.status === 'inactive').length;
+            const unvisitedTraps = aggregatedTraps.filter(t => t.status === 'unvisited').length;
+            const unvisitedPct = totalTraps > 0 ? Math.round((unvisitedTraps / totalTraps) * 100) : 0;
+            const totalDensity = aggregatedTraps.reduce((s, t) => s + t.totalDensity, 0);
+            const avgDensity = totalTraps > 0 ? (totalDensity / totalTraps).toFixed(1) : '0.0';
+
+            document.getElementById('kpiTotalTraps').textContent = String(totalTraps);
+            document.getElementById('kpiActiveTraps').textContent = String(activeTraps);
+            document.getElementById('kpiInactiveTraps').textContent = String(inactiveTraps);
+            document.getElementById('kpiUnvisitedTraps').textContent = String(unvisitedTraps);
+            document.getElementById('kpiUnvisitedPct').textContent = `(${unvisitedPct}%)`;
+            document.getElementById('kpiTotalDensity').textContent = String(totalDensity);
+            document.getElementById('kpiAvgDensity').textContent = `(avg ${avgDensity})`;
+        }
+
+        function renderMap(traps) {
+            circlesLayerGroup.clearLayers();
+            markersLayerGroup.clearLayers();
+            const showLabels = document.getElementById('toggleLabels').checked;
+            const showBuffer = document.getElementById('toggleBuffer').checked;
+
+            traps.forEach(t => {
+                if (t.lat === null || t.lng === null || isNaN(t.lat) || isNaN(t.lng)) return;
+
+                const isActive = t.status === 'active';
+                const isUnvisited = t.status === 'unvisited';
+                const color = isActive ? '#dc2626' : (isUnvisited ? '#f59e0b' : '#16a34a');
+                const strokeColor = isUnvisited ? '#92400e' : '#ffffff';
+
+                if (showBuffer && isActive && t.totalDensity > 0) {
+                    const baseRadius = Math.min(900, Math.max(120, t.totalDensity * 28));
+                    const scaledRadius = Math.round(baseRadius * bufferScale);
+                    L.circle([t.lat, t.lng], {
+                        color: '#dc2626',
+                        weight: 1.5,
+                        fillColor: '#ef4444',
+                        fillOpacity: 0.25,
+                        radius: scaledRadius
+                    }).addTo(circlesLayerGroup);
+                }
+
+                const dotSize = isActive ? 15 : (isUnvisited ? 13 : 12);
+                const borderStyle = isUnvisited
+                    ? `border: 2.5px dashed ${strokeColor};`
+                    : `border: 2px solid ${strokeColor};`;
+                const labelClass = isActive
+                    ? 'trap-label-active'
+                    : (isUnvisited ? 'trap-label-unvisited' : 'trap-label-inactive');
+                const arrowClass = isActive ? 'active' : (isUnvisited ? 'unvisited' : 'inactive');
+
+                const densityBadgeHtml = isActive && t.totalDensity > 0
+                    ? `<span class="trap-density-pill">${t.totalDensity}</span>`
+                    : '';
+
+                const labelHtml = showLabels
+                    ? `<div class="trap-pin-label-wrap">
+                           <div class="trap-pin-label ${labelClass}">
+                               <span class="trap-id-text">${t.trapId}</span>
+                               ${densityBadgeHtml}
+                           </div>
+                           <div class="trap-pin-arrow ${arrowClass}"></div>
+                       </div>`
+                    : '';
+
+                const pinIcon = L.divIcon({
+                    className: '',
+                    html: `<div class="trap-pin-wrapper">
+                               ${labelHtml}
+                               <div class="trap-pin-dot" style="width:${dotSize}px;height:${dotSize}px;background:${color};${borderStyle}"></div>
+                           </div>`,
+                    iconSize: [0, 0],
+                    iconAnchor: [0, 0]
+                });
+
+                const marker = L.marker([t.lat, t.lng], { icon: pinIcon });
+
+                const statusBadge = isActive
+                    ? `<span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">نشطة (إيجابية)</span>`
+                    : isUnvisited
+                        ? `<span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">المصايد المهملة</span>`
+                        : `<span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">غير نشطة (سلبية)</span>`;
+
+                const popupHtml = `
+                    <div class="min-w-[235px] text-xs space-y-1.5">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                            <span class="font-extrabold text-sm text-slate-900" dir="ltr">Trap: ${t.trapId}</span>
+                            ${statusBadge}
+                        </div>
+                        <div class="grid grid-cols-2 gap-x-2 gap-y-1 pt-1">
+                            <div><span class="text-slate-500">المحافظة:</span> <strong>${t.governorate || '-'}</strong></div>
+                            <div><span class="text-slate-500">الولاية:</span> <strong>${t.wilayat || '-'}</strong></div>
+                            <div class="col-span-2"><span class="text-slate-500">نوع المصيدة:</span> <strong>${t.trapType || '-'}</strong></div>
+                            <div><span class="text-slate-500">الكثافة الكلية:</span> <strong class="text-red-600 text-sm" dir="ltr">${t.totalDensity}</strong></div>
+                            <div><span class="text-slate-500">أعلى كثافة:</span> <strong dir="ltr">${t.maxDensity}</strong></div>
+                            <div><span class="text-slate-500">ذكور / إناث:</span> <strong dir="ltr">${t.male} / ${t.female}</strong></div>
+                            <div><span class="text-slate-500">الزيارات:</span> <strong dir="ltr">${t.visits}</strong></div>
+                            <div class="col-span-2"><span class="text-slate-500">آخر زيارة:</span> <strong dir="ltr" class="${isUnvisited ? 'text-amber-700' : ''}">${t.lastVisit || 'N/A'}</strong></div>
+                            <div class="col-span-2"><span class="text-slate-500">أنواع النواقل:</span> <strong>${[...t.species].join(', ') || '-'}</strong></div>
+                        </div>
+                    </div>
+                `;
+
+                marker.bindPopup(popupHtml);
+                marker.addTo(markersLayerGroup);
+                trapMarkersById[t.trapId] = marker;
+            });
+        }
+
+        function focusTrapOnMap(trapId) {
+            const m = trapMarkersById[trapId];
+            if (m) {
+                map.setView(m.getLatLng(), 13, { animate: true });
+                m.openPopup();
+                document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        function renderCharts() {
+            const wilMap = {};
+            aggregatedTraps.forEach(t => {
+                const w = t.wilayat || 'Unknown';
+                if (!wilMap[w]) wilMap[w] = { active: 0, inactive: 0, unvisited: 0 };
+                wilMap[w][t.status] += 1;
+            });
+            const wLabels = Object.keys(wilMap);
+
+            if (wilayatChart) wilayatChart.destroy();
+            wilayatChart = new Chart(document.getElementById('wilayatChart'), {
+                type: 'bar',
+                data: {
+                    labels: wLabels,
+                    datasets: [
+                        { label: 'نشطة', data: wLabels.map(k => wilMap[k].active), backgroundColor: '#dc2626', borderRadius: 4 },
+                        { label: 'غير نشطة', data: wLabels.map(k => wilMap[k].inactive), backgroundColor: '#16a34a', borderRadius: 4 },
+                        { label: 'المصايد المهملة', data: wLabels.map(k => wilMap[k].unvisited), backgroundColor: '#f59e0b', borderRadius: 4 }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'top', labels: { font: { family: 'Tajawal', weight: 'bold' } } } },
+                    scales: {
+                        x: { stacked: true, ticks: { font: { family: 'Cairo', weight: 'bold' } } },
+                        y: { stacked: true, beginAtZero: true, ticks: { font: { family: 'Cairo' }, precision: 0 } }
+                    }
+                }
+            });
+
+            const spMap = {};
+            filteredRecords.forEach(r => {
+                if (r.species) spMap[r.species] = (spMap[r.species] || 0) + 1;
+            });
+            const spLabels = Object.keys(spMap).length ? Object.keys(spMap) : ['No species recorded'];
+            const spValues = Object.keys(spMap).length ? Object.values(spMap) : [1];
+            const spColors = Object.keys(spMap).length
+                ? ['#dc2626', '#0d9488', '#f97316', '#2563eb', '#7c3aed', '#db2777']
+                : ['#e2e8f0'];
+
+            if (speciesChart) speciesChart.destroy();
+            speciesChart = new Chart(document.getElementById('speciesChart'), {
+                type: 'doughnut',
+                data: {
+                    labels: spLabels,
+                    datasets: [{ data: spValues, backgroundColor: spColors, borderWidth: 2, borderColor: '#fff' }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'right', labels: { font: { family: 'Cairo', weight: 'bold' } } } }
+                }
+            });
+        }
+
+        function renderTable() {
+            const q = document.getElementById('tableSearch').value.trim().toLowerCase();
+            const list = aggregatedTraps.filter(t => {
+                if (!q) return true;
+                return (
+                    t.trapId.toLowerCase().includes(q) ||
+                    (t.governorate || '').toLowerCase().includes(q) ||
+                    (t.wilayat || '').toLowerCase().includes(q) ||
+                    [...t.species].join(' ').toLowerCase().includes(q)
+                );
+            });
+
+            const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+            const start = (currentPage - 1) * pageSize;
+            const slice = list.slice(start, start + pageSize);
+
+            document.getElementById('tableCountText').textContent = `Showing ${slice.length} of ${list.length} traps`;
+            document.getElementById('pageInfo').textContent = `Page ${currentPage} of ${totalPages}`;
+            document.getElementById('prevPageBtn').disabled = currentPage <= 1;
+            document.getElementById('nextPageBtn').disabled = currentPage >= totalPages;
+
+            const tbody = document.getElementById('trapsTableBody');
+            tbody.innerHTML = slice.length ? slice.map(t => {
+                const badge = t.status === 'active'
+                    ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">نشطة</span>'
+                    : t.status === 'unvisited'
+                        ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">المصايد المهملة</span>'
+                        : '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">غير نشطة</span>';
+
+                return `
+                <tr class="hover:bg-slate-50 transition ${t.status === 'unvisited' ? 'bg-amber-50/40' : ''}">
+                    <td class="px-3 py-2.5 font-extrabold text-slate-900 whitespace-nowrap" dir="ltr">${t.trapId}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${badge}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${t.governorate || '-'}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">${t.wilayat || '-'}</td>
+                    <td class="px-3 py-2.5 font-bold ${t.totalDensity > 0 ? 'text-red-600' : 'text-slate-500'} whitespace-nowrap" dir="ltr">${t.totalDensity}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap" dir="ltr">${t.male} / ${t.female}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap" dir="ltr">${[...t.species].join(', ') || '-'}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap" dir="ltr">${t.visits}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap ${t.status === 'unvisited' ? 'text-amber-700 font-bold' : ''}" dir="ltr">${t.lastVisit || 'N/A'}</td>
+                    <td class="px-3 py-2.5 whitespace-nowrap">
+                        <button onclick="focusTrapOnMap('${t.trapId.replace(/'/g, "\\'")}')" class="text-xs font-bold text-teal-700 hover:text-teal-900 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg transition">
+                            <i class="fa-solid fa-location-crosshairs ml-1"></i>عرض
+                        </button>
+                    </td>
+                </tr>
+                `;
+            }).join('') : `<tr><td colspan="10" class="text-center py-8 text-slate-400 font-bold">لا توجد نتائج مطابقة للفلاتر الحالية</td></tr>`;
+        }
+
+        document.getElementById('excelUpload').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+                    const normalized = normalizeRows(json);
+                    if (normalized.length === 0) {
+                        showToast('لم يتم العثور على صفوف صالحة في الملف!', 'error');
+                        return;
+                    }
+
+                    allRecords = normalized;
+                    document.getElementById('statusDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+                    document.getElementById('statusText').textContent = `${file.name} (${allRecords.length} records)`;
+
+                    rebuildFilters();
+                    applyFilters();
+                    fitMapToTraps();
+                    showToast(`تم تحديث البيانات بنجاح (${allRecords.length} سجل)`);
+                } catch (err) {
+                    console.error(err);
+                    showToast('حدث خطأ أثناء قراءة الملف.', 'error');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+            e.target.value = '';
+        });
+
+        window.addEventListener('load', () => {
+            initMap();
+
+            document.getElementById('filterGov').addEventListener('change', () => {
+                updateWilayatOptions();
+                applyFilters();
+            });
+
+            const filterIds = [
+                'filterWilayat', 'filterSpecies',
+                'filterStatus', 'filterTrapId', 'filterStickerId',
+                'filterVisitFrom', 'filterVisitTo'
+            ];
+            filterIds.forEach(id => {
+                const el = document.getElementById(id);
+                el.addEventListener(el.tagName === 'INPUT' && el.type === 'text' ? 'input' : 'change', applyFilters);
+            });
+
+            document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+                document.getElementById('filterGov').value = '';
+                updateWilayatOptions();
+                filterIds.forEach(id => { document.getElementById(id).value = ''; });
+                applyFilters();
+                fitMapToTraps();
+            });
+
+            document.getElementById('tableSearch').addEventListener('input', () => { currentPage = 1; renderTable(); });
+            document.getElementById('prevPageBtn').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderTable(); } });
+            document.getElementById('nextPageBtn').addEventListener('click', () => { currentPage++; renderTable(); });
+
+            allRecords = normalizeRows(sampleRawData);
+            rebuildFilters();
+            applyFilters();
+            fitMapToTraps();
+
+            setTimeout(() => {
+                if (map) {
+                    map.invalidateSize();
+                    fitMapToTraps();
+                }
+            }, 250);
+        });
+    </script>
+</body>
+</html>
